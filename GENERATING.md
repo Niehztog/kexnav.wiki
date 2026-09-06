@@ -52,7 +52,7 @@ Two consequences worth holding on to:
 
 AAS areas are convex, so a flat room is a **single area however large**. Nightdive's own `mals_box` test map is one 320-unit area, and Nightdive gave it 9 nodes. On the real maps this is not an edge case: 51% of q2dm1's floor area and 52% of q2ctf1's sits in areas whose longer horizontal extent exceeds 256 units. Leaving those as one node each puts a single waypoint in the middle of every arena.
 
-So each area's ground face gets a **lattice** at `--spacing` (default 128) laid out on a *global* grid, so adjacent areas' nodes stay aligned. Grid points inside the polygon become nodes; an area too small to contain one falls back to the area-weighted centroid of its ground face. Areas with no ground face at all - liquid and ladder areas - get a single node at the area centre.
+So each area's ground face gets a **lattice** at `--spacing` (default 128) laid out on a *global* grid, so adjacent areas' nodes stay aligned. Grid points inside the polygon become nodes; an area too small to contain one falls back to the area-weighted centroid of its ground face. Areas with no ground face at all - liquid areas, and the mover areas a plat's top surface becomes - get a single node at the area centre.
 
 Two properties make this sound with no tracing:
 
@@ -90,21 +90,25 @@ The second rule is what actually guarantees the floor on spacing. With only the 
 
 ### Which areas get a node at all
 
-Grounded areas are the backbone. Liquid areas come too - Nightdive's files carry 2060 `UNDER_WATER` nodes, so swimming is navigated - and so do ladder areas, 171 of which are ladder-but-not-grounded.
+Grounded areas are the backbone. Liquid areas come too - Nightdive's files carry 2060 `UNDER_WATER` nodes, so swimming is navigated.
 
-And **any area BSPC gave a reachability to or from**, whatever its flags say. That is not a loosening: BSPC's movement simulation established that a player gets there, which is a stronger statement than a flag. It is also small and it pays. Over the 28-map arena set it adds 55 areas to 53721 and recovers 119 reachabilities that previously had nowhere to attach - **62 of them `ELEVATOR` rides**, because the standing spot on a raised plat is frequently a mover area with no ground face of its own, plus 22 `LADDER` and 22 `JUMP`. Nothing is lost: measured old against new over 41 stock maps and all 28 arenas, every link-type count moved up or stayed put.
+And **any area BSPC gave a reachability to or from**, whatever its flags say. That is not a loosening: BSPC's movement simulation established that a player gets there, which is a stronger statement than a flag. It is also small and it pays. Over the 28-map arena set it adds 55 areas to 53721 and recovers 119 reachabilities that previously had nowhere to attach - **62 of them `ELEVATOR` rides**, because the standing spot on a raised plat is frequently a mover area with no ground face of its own, plus 22 `JUMP`.
+
+What is deliberately left out is the area a climb only *passes through*: flagged `LADDER`, with no ground face and no liquid, it is a slice of mid-air held up by a ladder brush, and a node there is a waypoint no bot can stand on. Nightdive has none - 277 `LADDER` nodes in 66424, one per ladder, every one of them at a foot. The climb over them is put back whole; see [Ladders](#ladders-one-climb-not-a-chain-of-rungs).
 
 An area with no ground face puts its node at the area centre, `mins.z` less 23.47 - which for a raised plat is the plat's own top surface.
 
 ### Node flags
 
-Set from what the *place* is: `LADDER` and `UNDER_WATER` from the area's AAS flags and contents, `TELEPORTER` and `PUSHER` from its contents, `ELEVATOR` where an elevator reachability delivers, and `CROUCH` where `presencetype` lacks `PRESENCE_NORMAL`.
+Set from what the *place* is: `UNDER_WATER` from the area's contents, `TELEPORTER` and `PUSHER` likewise, `ELEVATOR` where an elevator reachability delivers, and `CROUCH` where `presencetype` lacks `PRESENCE_NORMAL`. `LADDER` is *not* one of them: it goes on the single node at a ladder's foot, set by the climb rather than by the area, because that is what the corpus does and because q2pro-ng's `nav.c` excludes a `LADDER` node from its node searches.
 
 The `CHECK_*` bits are deliberately not set. q2pro-ng groups `CHECK_DOOR_LINKS | CHECK_FOR_HAZARD | CHECK_HAS_FLOOR | CHECK_IN_LIQUID | CHECK_IN_SOLID` as a mask of things the engine re-evaluates at runtime, so there is nothing static for a generator to compute. `DISABLED` is not used by any shipped file.
 
 ### Radius
 
 Constant 32, and that is an answer rather than a shrug. Tested for correlation with AAS area extents and there is none: radius-32 nodes sit in areas whose smaller horizontal extent runs from **8 to 336 units**, and q2dm1's four radius-16 nodes sit in a **480-unit-wide** area. It is a hand-tightened editor value. 32 is the value on 63593 of 66424 corpus nodes and the only value MuffMode's generator emits.
+
+One exception, and it is not a guess: **a ladder's foot node gets radius 4**, which every one of Nightdive's 277 `LADDER`-flagged nodes has (276 at 4, one at 12). `Nav_NodeReached` compares the radius against the horizontal distance to the node, so 4 is the engine being told the bot must be *at* the ladder before the climb counts as begun, and 32 is it being told a spot half a lattice cell away will do.
 
 ## Links
 
@@ -118,9 +122,9 @@ One reachability becomes one link, with the travel type mapped:
 | `JUMP` | `LONG_JUMP` | yes | funnel 32 back |
 | `BARRIERJUMP` | `BARRIER_JUMP` | yes | funnel 8 back |
 | `ROCKETJUMP` | `ROCKET_JUMP` | yes | funnel 48 back |
-| `LADDER` | `LADDER` | yes | plus the ladder plane |
 | `ELEVATOR` | `ELEVATOR` | yes | plus a nav edict |
 | `FUNCBOB` | `TRAIN` | yes | plus a nav edict. Only reached with `--train-links`, which is what makes BSPC emit this travel type on a Quake II map |
+| `LADDER` | `LADDER` | yes | not one for one: the whole chain becomes one link, [below](#ladders-one-climb-not-a-chain-of-rungs) |
 | `TELEPORT` | `TELEPORT` | no | |
 | `JUMPPAD` | `PUSHER` | no | BSPC never emits this one on a Quake II map; the links are synthesised in the converter, [below](#quake-iis-push-triggers) |
 | `SWIM` | `WALK` | no | NAV3 has no swim type; Nightdive joins underwater nodes with `WALK` and marks them `UNDER_WATER` |
@@ -139,7 +143,33 @@ Link flags are `TEAM_RED|TEAM_BLUE` - the value on 179776 of 191714 v6 links, an
 
 `LADDER` and `WALK_OFF_LEDGE` funnels are left unset, which is what Nightdive does. `ELEVATOR`'s is left unset too, and that one *is* a gap: Nightdive points it at an adjacent node's origin in 510 of 513 cases, but which neighbour is not established.
 
-The ladder plane is the unit normal of the ladder face, taken from `reach.facenum` - which for a ladder is a **signed** face index, the sign selecting which side the climber is on.
+A `LADDER` traversal is the exception to "`start` and `end` come straight from the reachability" - see the next section.
+
+### Ladders: one climb, not a chain of rungs
+
+BSPC reports a ladder as a **chain**: `AAS_Reachability_Ladder` walks pairs of ladder areas that share a face edge and writes one reachability per pair, 64 units of climb each, in both directions, plus a `TRAVEL_JUMP` onto the bottom rung and a `TRAVEL_WALKOFFLEDGE` off the top. Taken one for one that produced 1244 `LADDER` links over the stock maps against Nightdive's 272, with 40% of them pointing *down* and some pointing sideways.
+
+The corpus says the format wants something else. Over all 272 shipped ladder links:
+
+* **`traversal.start` equals the source node's origin and `traversal.end` the target's, to the last bit, in 272 of 272.** The traversal is not an independent path; it restates the two nodes.
+* the source node carries `LADDER` in 254 and the target does not in 246, at radius 4 and 32 respectively;
+* 269 of 272 go **up**, 268 of 270 source nodes have exactly one ladder link, and 262 have no reverse link at all.
+
+That first one is why bots got stuck. A chunk boundary is a position in mid-air on the ladder, so snapping it to the nearest node put the traversal's `start` a median 50 to 80 units - and up to 368 - from the node the bot is standing on when the link is taken. A climb that begins somewhere the bot is not cannot be executed.
+
+So the chain is collapsed. Reachabilities are grouped into one **column** per physical ladder - same wall plane, endpoints within 48 units horizontally - and each column yields exactly one link:
+
+* the **foot** is the lowest `start` of the column dropped to the floor beneath it, and the **top** is the highest `end` dropped to the floor it steps onto. Both scans probe sideways off the ladder face first, at 0, +-4, +-8, +-16, +-24 units, because the endpoints BSPC hands over sit *on* the face and `AAS_PointAreaNum` asked about a boundary plane answers with the solid side. Both signs, because which side of the face is open is not knowable from the plane: on q2dm2 the free space is on the normal's far side, on badlands the near one.
+* the two ends become **dedicated nodes** unless an existing one is already within 16 units at the foot or 64 at the top. Nightdive's own foot nodes are dedicated in the same way - the nearest other node is a median 80 units off, minimum 17.2 - and 126 of the 270 have no link but the climb and one walk back.
+* the foot gets `LADDER` and radius 4; the traversal is written as the two node origins.
+
+Measured against Nightdive over the 193 stock maps: 476 columns resolve, and **181 of Nightdive's 272 ladder links have a generated foot within 96 units of theirs, at a median of 19**. The surplus is real ladder surface BSPC found and a hand author skipped. The shortfall is mostly a column whose foot or top has no floor anywhere in the AAS, counted with its reason in `Stats.ladders_unresolved`.
+
+**The plane is the field the climb is steered by, and AAS hands it over backwards.** Nightdive's convention is measured: on all 237 corpus ladder traversals whose two nodes differ horizontally, the plane's dot product with the horizontal `start`->`end` direction is `+1.00` - it points the way the climber steps off, out of the wall. `AAS_Reachability_Ladder` orients the same face the other way, reaching its step-off with `VectorMA(end, -15, plane1->normal, end)`, and measured against BSPC's own reachabilities the dot product comes back `-1.0` on 619 of 621 upward ones. So the face normal is signed here from the two resolved points rather than taken as AAS gives it.
+
+**Getting back down** is left to the map, again following the corpus: a bot descends by walking off the top, and on 268 of the 272 shipped ladders the foot is still reachable from the top by some other route. Where it is not, one reverse link goes in - 24 of the arena set's 324 climbs, both times on a map whose shaft has no stairs. `mgu3m1` is the corpus's one bidirectional ladder and settles how to write it: both source nodes flagged `LADDER` at radius 4, and **the same plane vector on both**, its dot product with the direction of travel +1.0 going up and -1.0 coming down. The field describes the ladder, not the move.
+
+Over the 28-map arena set the reshaping takes 1433 `LADDER` links to 348, every one of which round-trips, and takes the number of disjoint islands in the graph **down by 24** - the mid-air rungs were forming small components of their own. The largest mutually reachable component moves by -53 nodes in 41139, and all but a handful of those are the rungs themselves.
 
 ### Nav edicts
 

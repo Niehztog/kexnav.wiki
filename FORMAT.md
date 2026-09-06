@@ -159,13 +159,25 @@ Per version, because the meaning of bits 2 and 3 changed:
 
 `0` on 62735 of 66424 nodes. The commonest non-zero is `UNDER_WATER` (2060), then `ELEVATOR` (338), `CHECK_IN_SOLID` (332), `LADDER` (277). q2pro-ng groups `CHECK_DOOR_LINKS | CHECK_FOR_HAZARD | CHECK_HAS_FLOOR | CHECK_IN_LIQUID | CHECK_IN_SOLID` as a *conditional mask* - nodes it re-evaluates at runtime rather than trusting statically. `DISABLED` is not used in any shipped file.
 
+`LADDER` is worth reading precisely, because it is narrower than it sounds: **277 nodes carry it, one per ladder, and all of them are the node a climb starts from**. It does not mark the places a climb passes through - there are no nodes there at all - and 246 of the 272 ladder *targets* carry no flag whatever. q2pro-ng's `nav.c` excludes a `LADDER` node from its node searches alongside `CROUCH`, `PUSHER` and `TELEPORTER`, so the flag costs the node ordinary duty.
+
 ### `node.radius`
 
 `32` on 63593 of 66424 nodes. The rest are hand-tightened or widened, always a multiple of 4, ranging 4..160 - consistent with an editor that snaps.
 
+One group of them is not hand-tuning but a rule: **every `LADDER`-flagged node is radius 4** (276 of 277, the odd one out at 12). `Nav_NodeReached` tests `Vector2Length(node->origin - pos) > node->radius`, so this is the difference between a bot having to be at the ladder and a bot being allowed to think it has arrived a lattice cell away.
+
 ### traversal
 
 `ladder_plane` is non-zero in exactly 264 - the `LADDER` traversals - zero in 11655, and absent in the 592 belonging to v2 files. It is a **unit vector** in all 264, horizontal in all of them (x- or y-aligned in 249, oblique in 15), so it is the ladder's surface normal rather than a plane equation.
+
+**Which way it points is fixed too**, and it is the opposite of the way AAS orients the same face. On all 237 corpus ladder traversals whose two nodes differ horizontally, the dot product of the plane with the horizontal `start`->`end` direction is `+1.00` - 165 of them exactly, 43 at 0.99, none below 0.8. The plane points out of the wall, the way the climber steps off at the top. On `mgu3m1`, the corpus's one ladder written in both directions, the *same* vector appears on both links: +1.0 against the climb, -1.0 against the descent. So the field describes the ladder and not the move.
+
+A `LADDER` traversal is also the clearest case of the rule below: its `start` is the source node's origin and its `end` the target's, bit for bit, in **272 of 272**.
+
+#### `start` and `end`
+
+For most types these are the reachability's own endpoints and sit near, but not on, the two nodes. For `LADDER` they *are* the two nodes: 272 of 272 match to the bit. A reader can treat a ladder traversal as carrying no new geometry beyond the plane.
 
 #### `funnel`: a run-up point
 
